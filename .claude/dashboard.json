@@ -1,0 +1,11 @@
+{
+  "leftovers": {
+    "rules": [
+      {
+        "image": "CropStage.exe",
+        "action": "keep",
+        "show": false
+      }
+    ]
+  }
+}
