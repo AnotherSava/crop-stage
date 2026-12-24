@@ -5,3 +5,4 @@
 - [Drag-to-resize design](project_resize_design.md) — WS_THICKFRAME approach, Esc hotkey management during resize, _suppressSync pattern
 - [Drag-to-move design](project_drag_move_design.md) — custom drag loop + cursor warp into frame's interior bottom-left pixel; why not DragMove; hide/restore sequence
 - [Six Labors license](project_sixlabors_license.md) — ImageSharp 4.x community key in sixlabors.lic; expires 2028-01-07, renewal steps
+- [No Mac clone](project_no_mac_clone.md) — the after-push pull notice to AIR/crop-stage is refused with unknown_project; that is expected
