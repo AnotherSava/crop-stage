@@ -59,11 +59,9 @@ jobs:
           Compress-Archive -Path publish/self-contained/CropStage.exe,
             publish/self-contained/config.json `
             -DestinationPath "publish/CropStage-$version-self-contained-win-x64.zip"
-          Compress-Archive -Path publish/framework-dependent/CropStage.exe,
-            publish/framework-dependent/CropStage.dll,
-            publish/framework-dependent/CropStage.deps.json,
-            publish/framework-dependent/CropStage.runtimeconfig.json,
-            publish/framework-dependent/config.json `
+          # Every published file but the symbols: the app loads its package assemblies from beside the exe.
+          $frameworkDependent = Get-ChildItem publish/framework-dependent -File | Where-Object Extension -ne '.pdb'
+          Compress-Archive -Path $frameworkDependent.FullName `
             -DestinationPath "publish/CropStage-$version-framework-dependent-win-x64.zip"
 
       - name: Upload artifacts
