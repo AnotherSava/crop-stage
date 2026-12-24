@@ -8,6 +8,10 @@ Windows tray app with overlay utilities for pixel-precise layout work.
 - **Region recording** — the record button next to the screenshot button records the frame interior to an H.264 MP4, without sound or cursor, until you press it again. The video goes where the screenshot would, with an `.mp4` extension. The frame blinks while recording and can't be moved or resized; hiding it stops and saves the recording. The frame must sit on a single monitor, and an odd width or height is recorded one pixel smaller, since H.264 needs even dimensions. With the clipboard set to **image**, the file itself is copied, ready to paste into a GitHub comment or a chat; with **path**, its path. While recording, the dialog shows Crop Stage's CPU load as Task Manager would.
 - **Coordinate grid overlay** *(planned)* — per-monitor labeled grid for reading pixel positions directly off the screen.
 
+## Requirements
+
+Windows 10 version 2004 (build 19041) or later, the minimum the app is built for.
+
 ## Build
 
 ```
