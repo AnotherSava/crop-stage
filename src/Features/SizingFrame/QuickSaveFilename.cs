@@ -12,16 +12,18 @@ internal static class QuickSaveFilename
 
     internal const string TimestampFormat = "yyyy-MM-dd HH-mm";
 
-    internal static string Build(string? label, CaptureFormat format) =>
-        Build(DateTime.Now.ToString(TimestampFormat), label, format);
+    /// <summary>
+    /// The quick-save filename without an extension: the current time, then the sanitized
+    /// <paramref name="label"/>. The writer appends the extension through
+    /// <see cref="ScreenshotCapture.PrepareTargetPath"/>.
+    /// </summary>
+    internal static string BuildStem(string? label) =>
+        BuildStem(DateTime.Now.ToString(TimestampFormat), label);
 
-    internal static string Build(string timestamp, string? label, CaptureFormat format)
+    internal static string BuildStem(string timestamp, string? label)
     {
-        var ext = ScreenshotCapture.GetExtension(format);
         var cleaned = Sanitize(label);
-        return cleaned.Length == 0
-            ? $"{timestamp}{ext}"
-            : $"{timestamp} {cleaned}{ext}";
+        return cleaned.Length == 0 ? timestamp : $"{timestamp} {cleaned}";
     }
 
     internal static string Sanitize(string? title)

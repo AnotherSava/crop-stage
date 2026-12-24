@@ -39,6 +39,7 @@
             <Setter Property="Cursor" Value="Arrow"/>
         </Style>
         <Style x:Key="PrimaryButton" TargetType="{x:Type Button}">
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Foreground" Value="White"/>
             <Setter Property="Background" Value="#0078D4"/>
@@ -164,6 +165,64 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="RecordButton" TargetType="{x:Type ToggleButton}">
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Foreground" Value="#C42B1C"/>
+            <Setter Property="Background" Value="#F5F5F5"/>
+            <Setter Property="BorderBrush" Value="#CFCFCF"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Cursor" Value="Arrow"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ToggleButton}">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="3"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#E8E8E8"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#D8D8D8"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#C42B1C"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#A4262C"/>
+                                <Setter Property="Foreground" Value="White"/>
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsChecked" Value="True"/>
+                                    <Condition Property="IsMouseOver" Value="True"/>
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Bd" Property="Background" Value="#A4262C"/>
+                            </MultiTrigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground" Value="#B0B0B0"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="CpuUsageText" TargetType="{x:Type TextBlock}">
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Foreground" Value="#666"/>
+            <Setter Property="Width" Value="56"/>
+            <Setter Property="Margin" Value="10,0,0,0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Cursor" Value="Arrow"/>
+            <Setter Property="ToolTip" Value="Crop Stage's share of all processors, as Task Manager shows it"/>
+        </Style>
     </Window.Resources>
     <Border BorderBrush="#C8C8C8" BorderThickness="1">
         <Grid x:Name="RootGrid" Margin="14,6,14,6" Background="Transparent">
@@ -174,6 +233,8 @@
             </Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="70"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
@@ -241,6 +302,16 @@
                     Style="{StaticResource PrimaryButton}"
                     ToolTip="Screenshot"
                     Visibility="Collapsed"/>
+            <ToggleButton Grid.Row="0" Grid.Column="5"
+                          x:Name="RecordButtonRow0"
+                          Width="32" Height="28"
+                          Margin="6,4,0,4"
+                          Style="{StaticResource RecordButton}"
+                          Visibility="Collapsed"/>
+            <TextBlock Grid.Row="0" Grid.Column="6"
+                       x:Name="CpuUsageTextRow0"
+                       Style="{StaticResource CpuUsageText}"
+                       Visibility="Collapsed"/>
 
             <!-- Folder -->
             <TextBlock x:Name="FolderLabel" Grid.Row="1" Grid.Column="0" Text="Folder" Style="{StaticResource FieldLabel}"/>
@@ -261,6 +332,11 @@
                     Style="{StaticResource PrimaryButton}"
                     ToolTip="Screenshot"/>
             <ToggleButton Grid.Row="2" Grid.Column="3"
+                          x:Name="RecordButton"
+                          Width="32" Height="28"
+                          Margin="6,4,0,4"
+                          Style="{StaticResource RecordButton}"/>
+            <ToggleButton Grid.Row="2" Grid.Column="4"
                           x:Name="FolderToggleRow2"
                           Content="&#x1F4C1;"
                           FontFamily="Segoe UI Emoji"
@@ -270,7 +346,7 @@
                           Style="{StaticResource ToggleIconButton}"
                           ToolTip="Folder"
                           Visibility="Collapsed"/>
-            <Button Grid.Row="2" Grid.Column="4"
+            <Button Grid.Row="2" Grid.Column="5"
                     x:Name="ToRegularButton"
                     Content="&#xE70D;"
                     FontFamily="Segoe MDL2 Assets"
@@ -280,6 +356,10 @@
                     Style="{StaticResource GhostButton}"
                     ToolTip="Regular mode"
                     Visibility="Collapsed"/>
+            <TextBlock Grid.Row="2" Grid.Column="6"
+                       x:Name="CpuUsageText"
+                       Style="{StaticResource CpuUsageText}"
+                       Visibility="Collapsed"/>
         </Grid>
     </Border>
 </Window>

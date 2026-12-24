@@ -1,3 +1,5 @@
+using System.Collections.Specialized;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -6,9 +8,17 @@ using System.Windows.Interop;
 
 namespace CropStage.Features.SizingFrame;
 
+public enum RecordingPhase
+{
+    Idle,
+    Starting,
+    Recording,
+    Finishing
+}
+
 /// <summary>
 /// Coordinates the sizing frame: dialog + frame window, state persistence,
-/// geometry sync, and screenshot capture.
+/// geometry sync, screenshot capture and screen recording.
 /// </summary>
 public sealed class SizingFrameFeature : IDisposable
 {
@@ -32,9 +42,19 @@ public sealed class SizingFrameFeature : IDisposable
     private int _pendingDialogPhysicalTop;
     private bool _hasPendingDialogPosition;
     private bool _dialogInsideFrame;
+    private RecordingPhase _recordingPhase = RecordingPhase.Idle;
+    // Set from the moment a recording has started until its file is finalized.
+    private RegionRecorder? _recorder;
+    private CpuUsageSampler? _cpuSampler;
 
     public bool IsVisible => _visible;
-    public event EventHandler<string>? ScreenshotSaved;
+    /// <summary>Raised with the path of a saved screenshot or recording.</summary>
+    public event EventHandler<string>? CaptureSaved;
+    /// <summary>
+    /// Raised with a user-facing message when a screenshot or recording fails, an empty save folder
+    /// included. A capture of a rect that is not fully on-screen is skipped with only a log line.
+    /// </summary>
+    public event EventHandler<string>? CaptureFailed;
 
     public SizingFrameFeature(AppConfig config)
     {
@@ -104,7 +124,7 @@ public sealed class SizingFrameFeature : IDisposable
         {
             if (_state.Resizable == value) return;
             _state.Resizable = value;
-            _frame?.SetResizable(value);
+            ApplyFrameResizable();
         }
     }
 
@@ -130,6 +150,18 @@ public sealed class SizingFrameFeature : IDisposable
     {
         if (_visible)
             OnScreenshotRequested(this, EventArgs.Empty);
+        else
+            Show();
+    }
+
+    /// <summary>
+    /// Called from the record hotkey: opens the dialog if closed, otherwise starts or stops
+    /// recording the frame interior.
+    /// </summary>
+    public void ToggleRecordingOrShow()
+    {
+        if (_visible)
+            OnRecordRequested(this, EventArgs.Empty);
         else
             Show();
     }
@@ -190,6 +222,8 @@ public sealed class SizingFrameFeature : IDisposable
 
     private void Hide()
     {
+        // Hiding ends a recording; the file is still finalized and saved.
+        StopRecording();
         // Commit any pending textbox edits before hiding so typed values aren't lost.
         OnCommitRequested(this, EventArgs.Empty);
         SavePosition();
@@ -235,12 +269,14 @@ public sealed class SizingFrameFeature : IDisposable
 
         _dialog = new SizingDialogWindow();
         _dialog.SetScreenshotShortcut(_config.ScreenshotShortcut);
+        _dialog.SetRecordShortcut(_config.RecordShortcut);
         _frame = new SizingFrameBorder(_config.FrameBorderColor, _config.FrameBorderThickness);
 
         _dialog.LocationChanged += OnDialogLocationChanged;
         _dialog.CommitRequested += OnCommitRequested;
         _dialog.DimensionsChanged += OnDimensionsChanged;
         _dialog.ScreenshotRequested += OnScreenshotRequested;
+        _dialog.RecordRequested += OnRecordRequested;
         _dialog.BrowseRequested += OnBrowseRequested;
         _dialog.ModeChanged += OnModeChanged;
         _dialog.ClipboardModeChanged += (_, _) => _state.ClipboardMode = _dialog.ClipboardMode;
@@ -252,7 +288,8 @@ public sealed class SizingFrameFeature : IDisposable
         _frame.ResizeStarted += OnFrameResizeStarted;
         _frame.FrameResizing += OnFrameResizing;
         _frame.ResizeCompleted += OnFrameResizeCompleted;
-        _frame.SetResizable(_state.Resizable);
+        // A recording can still be finishing when Reload Config rebuilds the windows.
+        ApplyRecordingPhase();
     }
 
     private void PlaceDialogAndFrameCentered()
@@ -494,7 +531,7 @@ public sealed class SizingFrameFeature : IDisposable
     {
         _frame!.SetInteriorGeometry(leftPx, topPx, widthPx, heightPx);
         var onScreen = IsRectFullyOnScreen(leftPx, topPx, widthPx, heightPx);
-        _dialog?.SetScreenshotEnabled(onScreen);
+        _dialog?.SetFrameOnScreen(onScreen);
         _frame.SetCrossVisible(!onScreen);
     }
 
@@ -697,7 +734,7 @@ public sealed class SizingFrameFeature : IDisposable
     }
 
     /// <summary>
-    /// Captures the given rect directly to a PNG in <paramref name="folder"/>, tagging the
+    /// Captures the given rect directly to an image in <paramref name="folder"/>, tagging the
     /// filename with the app/window that dominates the shot, and updates the clipboard using
     /// <paramref name="clipboardMode"/> (the effective mode chosen during area select, which
     /// may differ from the saved tray setting when the user held Shift). No dialog or frame is
@@ -705,70 +742,81 @@ public sealed class SizingFrameFeature : IDisposable
     /// </summary>
     public void CaptureQuickSave(int leftPx, int topPx, int widthPx, int heightPx, string folder, ClipboardMode clipboardMode)
     {
-        if (string.IsNullOrWhiteSpace(folder))
-        {
-            Logger.Error("Quick-save folder is empty — cannot save");
-            return;
-        }
         if (!IsRectFullyOnScreen(leftPx, topPx, widthPx, heightPx))
         {
             Logger.Info("Quick-save skipped: rect is not fully on-screen");
             return;
         }
 
-        var resolvedFolder = AppConfig.ExpandEnvironmentVariables(folder);
-        var label = TopWindowFinder.FindDominantLabel(leftPx, topPx, widthPx, heightPx);
-        var filename = QuickSaveFilename.Build(label, _state.CaptureFormat);
+        var (resolvedFolder, stem) = QuickSaveTarget(folder, leftPx, topPx, widthPx, heightPx);
         try
         {
-            var saved = ScreenshotCapture.Capture(leftPx, topPx, widthPx, heightPx, resolvedFolder, filename, _state.CaptureFormat);
+            var saved = ScreenshotCapture.Capture(leftPx, topPx, widthPx, heightPx, resolvedFolder, stem, _state.CaptureFormat);
             Logger.Info($"Quick-save screenshot: '{saved}' (clipboard={clipboardMode})");
-            CopyToClipboard(saved, clipboardMode);
-            ScreenshotSaved?.Invoke(this, saved);
+            CopyToClipboard(saved, clipboardMode, isRecording: false);
+            CaptureSaved?.Invoke(this, saved);
         }
         catch (Exception ex)
         {
             Logger.Error($"Quick-save screenshot failed: {ex.Message}");
+            CaptureFailed?.Invoke(this, $"Screenshot failed: {ex.Message}");
         }
     }
 
-    private void OnScreenshotRequested(object? sender, EventArgs e)
+    /// <summary>
+    /// The expanded quick-save folder, and a filename stem of the current time and the label of
+    /// the app/window that dominates the rect.
+    /// </summary>
+    private static (string Folder, string Stem) QuickSaveTarget(
+        string folder, int leftPx, int topPx, int widthPx, int heightPx)
     {
-        if (_dialog == null || _frame == null) return;
+        var label = TopWindowFinder.FindDominantLabel(leftPx, topPx, widthPx, heightPx);
+        return (AppConfig.ExpandEnvironmentVariables(folder), QuickSaveFilename.BuildStem(label));
+    }
+
+    /// <summary>
+    /// The frame interior in physical pixels, and the folder and filename stem a capture of it goes
+    /// to. The writer adds the extension of what it writes.
+    /// </summary>
+    private readonly record struct FrameCaptureTarget(int LeftPx, int TopPx, int WidthPx, int HeightPx, string Folder, string Stem);
+
+    /// <summary>
+    /// The start every screenshot and recording of the frame interior shares: commits pending
+    /// dialog edits, then returns the interior and where its file goes. That is the dialog's folder
+    /// and filename stem, or in DimensionsOnly mode (both rows hidden) the quick-save folder and
+    /// stem, the same as the Ctrl+Shift+8 capture. Returns false when the frame is partly
+    /// off-screen, which is only logged: the frame shows a cross and the capture buttons are disabled.
+    /// </summary>
+    [MemberNotNullWhen(true, nameof(_dialog), nameof(_frame))]
+    private bool TryGetFrameCaptureTarget(string kind, out FrameCaptureTarget target)
+    {
+        target = default;
+        if (_dialog == null || _frame == null) return false;
 
         // Commit any pending textbox edits so the capture uses current dialog values.
         OnCommitRequested(this, EventArgs.Empty);
 
-        var interiorWidthPx = _state.Width;
-        var interiorHeightPx = _state.Height;
-        var (interiorLeftPx, interiorTopPx) = GetInteriorOriginPx(interiorHeightPx);
-
-        if (!IsRectFullyOnScreen(interiorLeftPx, interiorTopPx, interiorWidthPx, interiorHeightPx))
+        var widthPx = _state.Width;
+        var heightPx = _state.Height;
+        var (leftPx, topPx) = GetInteriorOriginPx(heightPx);
+        if (!IsRectFullyOnScreen(leftPx, topPx, widthPx, heightPx))
         {
-            Logger.Info("Screenshot skipped: frame is not fully on-screen");
-            return;
+            Logger.Info($"{kind} skipped: frame is not fully on-screen");
+            return false;
         }
 
-        // DimensionsOnly mode hides both folder and filename rows — fall back to the
-        // quick-save flow's settings: QuickSaveFolder + auto-generated timestamp+label
-        // filename, same as the Ctrl+Shift+8 area-select capture.
-        string folder, filename;
-        if (_dialog.Mode == DialogMode.DimensionsOnly)
-        {
-            folder = AppConfig.ExpandEnvironmentVariables(_config.QuickSaveFolder);
-            var label = TopWindowFinder.FindDominantLabel(interiorLeftPx, interiorTopPx, interiorWidthPx, interiorHeightPx);
-            filename = QuickSaveFilename.Build(label, _state.CaptureFormat);
-        }
-        else
-        {
-            folder = _state.ResolvedFolder;
-            filename = _state.Filename;
-        }
-        if (string.IsNullOrWhiteSpace(folder))
-        {
-            Logger.Error("Screenshot folder is empty — cannot save");
+        // The dialog filename carries the image format's extension, which OnCommitRequested forces.
+        var (folder, stem) = _dialog.Mode == DialogMode.DimensionsOnly
+            ? QuickSaveTarget(_config.QuickSaveFolder, leftPx, topPx, widthPx, heightPx)
+            : (_state.ResolvedFolder, Path.GetFileNameWithoutExtension(_state.Filename));
+        target = new FrameCaptureTarget(leftPx, topPx, widthPx, heightPx, folder, stem);
+        return true;
+    }
+
+    private void OnScreenshotRequested(object? sender, EventArgs e)
+    {
+        if (!TryGetFrameCaptureTarget("Screenshot", out var target))
             return;
-        }
 
         // Borders are outside the interior — when the dialog is positioned outside-below,
         // nothing we own overlaps the captured rect. When it's anchored inside the frame
@@ -782,15 +830,17 @@ public sealed class SizingFrameFeature : IDisposable
         }
         try
         {
-            var saved = ScreenshotCapture.Capture(interiorLeftPx, interiorTopPx, interiorWidthPx, interiorHeightPx, folder, filename, _state.CaptureFormat);
+            var saved = ScreenshotCapture.Capture(
+                target.LeftPx, target.TopPx, target.WidthPx, target.HeightPx, target.Folder, target.Stem, _state.CaptureFormat);
             Logger.Info($"Screenshot saved: '{saved}'");
-            CopyToClipboard(saved, _state.ClipboardMode);
-            ScreenshotSaved?.Invoke(this, saved);
+            CopyToClipboard(saved, _state.ClipboardMode, isRecording: false);
+            CaptureSaved?.Invoke(this, saved);
             _frame.Flash();
         }
         catch (Exception ex)
         {
             Logger.Error($"Screenshot failed: {ex.Message}");
+            CaptureFailed?.Invoke(this, $"Screenshot failed: {ex.Message}");
         }
         finally
         {
@@ -798,12 +848,119 @@ public sealed class SizingFrameFeature : IDisposable
         }
     }
 
-    private void CopyToClipboard(string savedPath, ClipboardMode mode)
+    private void OnRecordRequested(object? sender, EventArgs e)
     {
-        switch (mode)
+        switch (_recordingPhase)
         {
-            case ClipboardMode.Image:
-                try
+            case RecordingPhase.Idle:
+                StartRecording();
+                break;
+            case RecordingPhase.Recording:
+                StopRecording();
+                break;
+        }
+    }
+
+    private async void StartRecording()
+    {
+        if (!TryGetFrameCaptureTarget("Recording", out var target)) return;
+
+        SetRecordingPhase(RecordingPhase.Starting);
+        RegionRecorder recorder;
+        try
+        {
+            var path = ScreenshotCapture.PrepareTargetPath(target.Folder, target.Stem, RegionRecorder.Extension);
+            recorder = await RegionRecorder.StartAsync(target.LeftPx, target.TopPx, target.WidthPx, target.HeightPx, path);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error($"Recording failed to start: {ex}");
+            SetRecordingPhase(RecordingPhase.Idle);
+            CaptureFailed?.Invoke(this, $"Recording failed to start: {ex.Message}");
+            return;
+        }
+
+        _recorder = recorder;
+        Logger.Info($"Recording started: {recorder.Width}x{recorder.Height} at ({target.LeftPx},{target.TopPx}) → '{recorder.FilePath}'");
+        _dialog?.SetCpuUsage(null);
+        var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+        _cpuSampler = new CpuUsageSampler(percent => dispatcher.BeginInvoke(() => _dialog?.SetCpuUsage(percent)));
+        SetRecordingPhase(RecordingPhase.Recording);
+        // Hidden while the recorder was starting: Hide() found nothing to stop then.
+        if (!_visible) StopRecording();
+
+        try
+        {
+            await recorder.Completion;
+            Logger.Info($"Recording saved: '{recorder.FilePath}'");
+            CopyToClipboard(recorder.FilePath, _state.ClipboardMode, isRecording: true);
+            CaptureSaved?.Invoke(this, recorder.FilePath);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error($"Recording failed: {ex}");
+            CaptureFailed?.Invoke(this, $"Recording failed: {ex.Message}");
+        }
+        finally
+        {
+            _cpuSampler?.Dispose();
+            _cpuSampler = null;
+            _recorder = null;
+            SetRecordingPhase(RecordingPhase.Idle);
+        }
+    }
+
+    private void StopRecording()
+    {
+        if (_recordingPhase != RecordingPhase.Recording || _recorder == null) return;
+        SetRecordingPhase(RecordingPhase.Finishing);
+        _recorder.Stop();
+        Logger.Info("Recording stop requested");
+    }
+
+    private void SetRecordingPhase(RecordingPhase phase)
+    {
+        _recordingPhase = phase;
+        ApplyRecordingPhase();
+    }
+
+    private void ApplyRecordingPhase()
+    {
+        _dialog?.SetRecordingPhase(_recordingPhase);
+        _frame?.SetRecording(_recordingPhase == RecordingPhase.Recording);
+        ApplyFrameResizable();
+        // The dialog sits inside the recorded interior when there is no room below the frame.
+        // Excluded from capture, it stays on screen for the user but leaves the video.
+        if (_dialog != null)
+            SetExcludedFromCapture(_dialog, _recordingPhase != RecordingPhase.Idle);
+    }
+
+    private void ApplyFrameResizable() =>
+        _frame?.SetResizable(_state.Resizable && _recordingPhase == RecordingPhase.Idle);
+
+    private static void SetExcludedFromCapture(Window window, bool excluded)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == IntPtr.Zero) return;
+        if (!SetWindowDisplayAffinity(hwnd, excluded ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE))
+            Logger.Warn($"SetWindowDisplayAffinity({(excluded ? "exclude" : "none")}) failed: error {Marshal.GetLastWin32Error()}");
+    }
+
+    /// <summary>
+    /// Applies the clipboard mode to a saved capture. Image puts a screenshot's pixels on the
+    /// clipboard, and for a recording the file itself (paste into a chat, an issue or Explorer);
+    /// Path puts the file's path as text.
+    /// </summary>
+    private static void CopyToClipboard(string savedPath, ClipboardMode mode, bool isRecording)
+    {
+        try
+        {
+            switch (mode)
+            {
+                case ClipboardMode.Image when isRecording:
+                    System.Windows.Clipboard.SetFileDropList(new StringCollection { savedPath });
+                    break;
+                case ClipboardMode.Image:
                 {
                     var bmp = new System.Windows.Media.Imaging.BitmapImage();
                     bmp.BeginInit();
@@ -812,16 +969,16 @@ public sealed class SizingFrameFeature : IDisposable
                     bmp.EndInit();
                     bmp.Freeze();
                     System.Windows.Clipboard.SetImage(bmp);
+                    break;
                 }
-                catch (Exception ex) { Logger.Warn($"Could not copy image to clipboard: {ex.Message}"); }
-                break;
-            case ClipboardMode.Path:
-                try { System.Windows.Clipboard.SetText(savedPath); }
-                catch (Exception ex) { Logger.Warn($"Could not copy path to clipboard: {ex.Message}"); }
-                break;
-            case ClipboardMode.None:
-                break;
+                case ClipboardMode.Path:
+                    System.Windows.Clipboard.SetText(savedPath);
+                    break;
+                case ClipboardMode.None:
+                    break;
+            }
         }
+        catch (Exception ex) { Logger.Warn($"Could not copy '{savedPath}' to clipboard ({mode}): {ex.Message}"); }
     }
 
     public void Dispose()
@@ -830,6 +987,21 @@ public sealed class SizingFrameFeature : IDisposable
         _disposed = true;
 
         _escHotkey?.Dispose();
+        if (_recorder != null)
+        {
+            // Exiting mid-recording: let the encoder finalize the MP4 so the file stays playable.
+            _recorder.Stop();
+            try
+            {
+                if (!_recorder.Completion.Wait(TimeSpan.FromSeconds(5)))
+                    Logger.Warn($"Recording was not finalized within 5 s of exit: '{_recorder.FilePath}'");
+            }
+            catch (AggregateException ex)
+            {
+                Logger.Error($"Recording failed while exiting: {ex.InnerException?.Message}");
+            }
+        }
+        _cpuSampler?.Dispose();
         _closing = true;
         _dialog?.Close();
         _frame?.Dispose();
@@ -838,6 +1010,12 @@ public sealed class SizingFrameFeature : IDisposable
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOZORDER = 0x0004;
     private const uint SWP_NOACTIVATE = 0x0010;
+    private const uint WDA_NONE = 0x00000000;
+    private const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint dwAffinity);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

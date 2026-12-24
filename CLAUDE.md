@@ -4,7 +4,7 @@
 
 C# WinForms tray app with overlay windows — Windows-only utilities for pixel-precise layout work. Flat-ish `src/` layout with per-feature subfolders under `src/Features/`.
 
-Stack: .NET 10, WinForms tray + per-feature overlay windows (WPF for the sizing frame, WinForms for the area-select backdrop).
+Stack: .NET 10 on the Windows 10.0.22621 SDK (minimum OS 10.0.19041), WinForms tray + per-feature overlay windows (WPF for the sizing frame, WinForms for the area-select backdrop).
 
 ## Build & Test
 
@@ -27,7 +27,7 @@ src/
   GlobalHotkey.cs             — RegisterHotKey wrapper
   Assets/icon.ico
   Features/
-    SizingFrame/              — draggable frame + screenshot feature
+    SizingFrame/              — draggable frame, screenshots, and region recording to MP4 (Windows.Graphics.Capture + MediaTranscoder)
     AreaSelect/               — fullscreen click-drag rectangle selection that hands off to SizingFrame
 ```
 

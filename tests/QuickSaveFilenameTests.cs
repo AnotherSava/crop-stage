@@ -67,41 +67,40 @@ public class QuickSaveFilenameTests
     }
 
     [Fact]
-    public void BuildReturnsBareTimestampWhenLabelMissing()
+    public void BuildStemReturnsBareTimestampWhenLabelMissing()
     {
-        Assert.Equal("2026-04-20 14-35.png", QuickSaveFilename.Build("2026-04-20 14-35", null, CaptureFormat.Png));
-        Assert.Equal("2026-04-20 14-35.png", QuickSaveFilename.Build("2026-04-20 14-35", "", CaptureFormat.Png));
-        Assert.Equal("2026-04-20 14-35.png", QuickSaveFilename.Build("2026-04-20 14-35", "   ", CaptureFormat.Png));
+        Assert.Equal("2026-04-20 14-35", QuickSaveFilename.BuildStem("2026-04-20 14-35", null));
+        Assert.Equal("2026-04-20 14-35", QuickSaveFilename.BuildStem("2026-04-20 14-35", ""));
+        Assert.Equal("2026-04-20 14-35", QuickSaveFilename.BuildStem("2026-04-20 14-35", "   "));
     }
 
     [Fact]
-    public void BuildAppendsLabelWithSingleSpaceSeparator()
+    public void BuildStemAppendsLabelWithSingleSpaceSeparator()
     {
         Assert.Equal(
-            "2026-04-20 14-35 chrome Google Chrome.png",
-            QuickSaveFilename.Build("2026-04-20 14-35", "chrome Google Chrome", CaptureFormat.Png));
+            "2026-04-20 14-35 chrome Google Chrome",
+            QuickSaveFilename.BuildStem("2026-04-20 14-35", "chrome Google Chrome"));
     }
 
     [Fact]
-    public void BuildSanitizesLabelInResult()
+    public void BuildStemSanitizesLabelInResult()
     {
         Assert.Equal(
-            "2026-04-20 14-35 bad chars.png",
-            QuickSaveFilename.Build("2026-04-20 14-35", "bad<>chars", CaptureFormat.Png));
+            "2026-04-20 14-35 bad chars",
+            QuickSaveFilename.BuildStem("2026-04-20 14-35", "bad<>chars"));
     }
 
     [Fact]
-    public void BuildReturnsBareTimestampWhenLabelIsOnlyInvalidChars()
+    public void BuildStemReturnsBareTimestampWhenLabelIsOnlyInvalidChars()
     {
-        Assert.Equal("2026-04-20 14-35.png", QuickSaveFilename.Build("2026-04-20 14-35", "<<>>||??", CaptureFormat.Png));
+        Assert.Equal("2026-04-20 14-35", QuickSaveFilename.BuildStem("2026-04-20 14-35", "<<>>||??"));
     }
 
     [Fact]
-    public void BuildUsesWebpExtensionForWebpFormat()
+    public void BuildStemKeepsDotsInLabel()
     {
-        Assert.Equal("2026-04-20 14-35.webp", QuickSaveFilename.Build("2026-04-20 14-35", null, CaptureFormat.Webp));
         Assert.Equal(
-            "2026-04-20 14-35 chrome.webp",
-            QuickSaveFilename.Build("2026-04-20 14-35", "chrome", CaptureFormat.Webp));
+            "2026-12-24 10-00 Code README.md - crop-stage v1.2",
+            QuickSaveFilename.BuildStem("2026-12-24 10-00", "Code README.md - crop-stage v1.2"));
     }
 }

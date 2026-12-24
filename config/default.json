@@ -1,6 +1,7 @@
 {
   "frameToggleShortcut": "Ctrl+Shift+0",
   "screenshotShortcut": "PrintScreen",
+  "recordShortcut": "Ctrl+PrintScreen",
   "areaSelectShortcut": "Ctrl+Shift+9",
   "quickSaveAreaSelectShortcut": "Ctrl+Shift+8",
   "frameBorderColor": "#FF0000",

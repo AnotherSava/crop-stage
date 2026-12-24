@@ -7,6 +7,30 @@ namespace CropStage.Tests;
 public class ScreenshotCaptureTests
 {
     [Fact]
+    public void ExtensionFollowsFormat()
+    {
+        Assert.Equal(".png", ScreenshotCapture.GetExtension(CaptureFormat.Png));
+        Assert.Equal(".webp", ScreenshotCapture.GetExtension(CaptureFormat.Webp));
+    }
+
+    [Fact]
+    public void TargetPathKeepsDotsInStem()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"crop-stage-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            Assert.Equal(
+                Path.Combine(tmp, "2026-12-24 10-00 Code README.md - crop-stage v1.2.mp4"),
+                ScreenshotCapture.PrepareTargetPath(tmp, "2026-12-24 10-00 Code README.md - crop-stage v1.2", ".mp4"));
+        }
+        finally
+        {
+            Directory.Delete(tmp, recursive: true);
+        }
+    }
+
+    [Fact]
     public void UntakenPathReturnedUnchanged()
     {
         var tmp = Path.Combine(Path.GetTempPath(), $"crop-stage-test-{Guid.NewGuid():N}");

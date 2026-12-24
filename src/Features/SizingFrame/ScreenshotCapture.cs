@@ -10,17 +10,14 @@ namespace CropStage.Features.SizingFrame;
 public static class ScreenshotCapture
 {
     /// <summary>
-    /// Captures a rectangular region from the desktop and saves it in the requested format.
-    /// The supplied filename's extension is replaced with the format's canonical extension.
+    /// Captures a rectangular region from the desktop and saves it in the requested format, named
+    /// <paramref name="stem"/> plus the format's canonical extension.
     /// Returns the path actually written (disambiguated if the target existed).
     /// Coordinates are in physical pixels.
     /// </summary>
-    public static string Capture(int x, int y, int width, int height, string folder, string filename, CaptureFormat format)
+    public static string Capture(int x, int y, int width, int height, string folder, string stem, CaptureFormat format)
     {
-        Directory.CreateDirectory(folder);
-        filename = Path.GetFileName(filename);
-        filename = Path.GetFileNameWithoutExtension(filename) + GetExtension(format);
-        var targetPath = DisambiguatePath(Path.Combine(folder, filename));
+        var targetPath = PrepareTargetPath(folder, stem, GetExtension(format));
 
         using var bmp = new Bitmap(width, height, PixelFormat.Format32bppArgb);
         using (var g = Graphics.FromImage(bmp))
@@ -34,6 +31,21 @@ public static class ScreenshotCapture
             bmp.Save(targetPath, ImageFormat.Png);
 
         return targetPath;
+    }
+
+    /// <summary>
+    /// The path a screenshot or recording is written to: <paramref name="stem"/> plus
+    /// <paramref name="extension"/> in <paramref name="folder"/> (created if missing),
+    /// disambiguated if the target exists. The stem is used whole: a quick-save stem ends in a
+    /// window title, which can contain dots ("README.md - crop-stage"), so stripping an
+    /// extension from it would cut the title at its last dot.
+    /// </summary>
+    public static string PrepareTargetPath(string folder, string stem, string extension)
+    {
+        if (string.IsNullOrWhiteSpace(folder))
+            throw new InvalidOperationException("The save folder is empty");
+        Directory.CreateDirectory(folder);
+        return DisambiguatePath(Path.Combine(folder, stem + extension));
     }
 
     public static string GetExtension(CaptureFormat format) => format switch

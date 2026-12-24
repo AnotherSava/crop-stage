@@ -20,8 +20,10 @@ public sealed class TrayApplicationContext : ApplicationContext
     private ToolStripMenuItem _toggleFrameItem = null!;
     private ToolStripMenuItem _areaSelectItem = null!;
     private ToolStripMenuItem _quickSaveAreaSelectItem = null!;
+    // Every hotkey RegisterHotkey created, so one list disposes them all. The fields keep the ones
+    // whose registration RefreshMenuShortcutLabels shows.
+    private readonly List<GlobalHotkey> _hotkeys = [];
     private GlobalHotkey? _frameHotkey;
-    private GlobalHotkey? _screenshotHotkey;
     private GlobalHotkey? _areaSelectHotkey;
     private GlobalHotkey? _quickSaveAreaSelectHotkey;
     private Icon? _trayIconImage;
@@ -54,7 +56,7 @@ public sealed class TrayApplicationContext : ApplicationContext
             ShowConfigError(heading, detail);
             return;
         }
-        Logger.Info($"Config: frameToggleShortcut='{_config.FrameToggleShortcut}', screenshotShortcut='{_config.ScreenshotShortcut}', areaSelectShortcut='{_config.AreaSelectShortcut}', quickSaveAreaSelectShortcut='{_config.QuickSaveAreaSelectShortcut}', frameBorderColor={_config.FrameBorderColor}, frameBorderThickness={_config.FrameBorderThickness}, defaultFrame={_config.DefaultFrameWidth}x{_config.DefaultFrameHeight}, defaultFolder='{_config.DefaultScreenshotFolder}', defaultFilename='{_config.DefaultScreenshotFilename}', quickSaveFolder='{_config.QuickSaveFolder}'");
+        Logger.Info($"Config: frameToggleShortcut='{_config.FrameToggleShortcut}', screenshotShortcut='{_config.ScreenshotShortcut}', recordShortcut='{_config.RecordShortcut}', areaSelectShortcut='{_config.AreaSelectShortcut}', quickSaveAreaSelectShortcut='{_config.QuickSaveAreaSelectShortcut}', frameBorderColor={_config.FrameBorderColor}, frameBorderThickness={_config.FrameBorderThickness}, defaultFrame={_config.DefaultFrameWidth}x{_config.DefaultFrameHeight}, defaultFolder='{_config.DefaultScreenshotFolder}', defaultFilename='{_config.DefaultScreenshotFilename}', quickSaveFolder='{_config.QuickSaveFolder}'");
 
         _frameFeature = new SizingFrameFeature(_config);
         _areaSelectFeature = new AreaSelectFeature(_config, _frameFeature);
@@ -165,7 +167,8 @@ public sealed class TrayApplicationContext : ApplicationContext
             exitItem
         });
 
-        _frameFeature.ScreenshotSaved += OnScreenshotSaved;
+        _frameFeature.CaptureSaved += OnCaptureSaved;
+        _frameFeature.CaptureFailed += OnCaptureFailed;
 
         Logger.Info("Crop Stage started.");
     }
@@ -254,36 +257,37 @@ public sealed class TrayApplicationContext : ApplicationContext
 
     private void ReregisterHotkeys()
     {
-        _frameHotkey?.Dispose();
-        _screenshotHotkey?.Dispose();
-        _areaSelectHotkey?.Dispose();
-        _quickSaveAreaSelectHotkey?.Dispose();
-        _frameHotkey = _screenshotHotkey = _areaSelectHotkey = _quickSaveAreaSelectHotkey = null;
+        DisposeHotkeys();
+        _frameHotkey = RegisterHotkey(1, _config.FrameToggleShortcut, "hotkey", "use the tray menu instead",
+            () => _frameFeature.Toggle());
+        RegisterHotkey(2, _config.ScreenshotShortcut, "screenshot hotkey", "may be in use by Snipping Tool or another app",
+            () => _frameFeature.TakeScreenshotOrShow());
+        RegisterHotkey(5, _config.RecordShortcut, "record hotkey", "may already be in use",
+            () => _frameFeature.ToggleRecordingOrShow());
+        _areaSelectHotkey = RegisterHotkey(3, _config.AreaSelectShortcut, "area-select hotkey", "may already be in use",
+            () => _areaSelectFeature.Start());
+        _quickSaveAreaSelectHotkey = RegisterHotkey(4, _config.QuickSaveAreaSelectShortcut, "quick-save area-select hotkey", "may already be in use",
+            () => _areaSelectFeature.StartQuickSave());
+    }
 
-        _frameHotkey = new GlobalHotkey(1, _config.FrameToggleShortcut, () => _frameFeature.Toggle());
-        if (!_frameHotkey.IsRegistered)
-            Logger.Warn($"Could not register hotkey '{_config.FrameToggleShortcut}' — use the tray menu instead");
+    /// <summary>
+    /// Registers <paramref name="shortcut"/> and logs a warning when Windows refuses it. Returns
+    /// null when the shortcut is blank, which turns that hotkey off.
+    /// </summary>
+    private GlobalHotkey? RegisterHotkey(int id, string shortcut, string name, string hint, Action onPressed)
+    {
+        if (string.IsNullOrWhiteSpace(shortcut)) return null;
+        var hotkey = new GlobalHotkey(id, shortcut, onPressed);
+        _hotkeys.Add(hotkey);
+        if (!hotkey.IsRegistered)
+            Logger.Warn($"Could not register {name} '{shortcut}' — {hint}");
+        return hotkey;
+    }
 
-        if (!string.IsNullOrWhiteSpace(_config.ScreenshotShortcut))
-        {
-            _screenshotHotkey = new GlobalHotkey(2, _config.ScreenshotShortcut, () => _frameFeature.TakeScreenshotOrShow());
-            if (!_screenshotHotkey.IsRegistered)
-                Logger.Warn($"Could not register screenshot hotkey '{_config.ScreenshotShortcut}' — may be in use by Snipping Tool or another app");
-        }
-
-        if (!string.IsNullOrWhiteSpace(_config.AreaSelectShortcut))
-        {
-            _areaSelectHotkey = new GlobalHotkey(3, _config.AreaSelectShortcut, () => _areaSelectFeature.Start());
-            if (!_areaSelectHotkey.IsRegistered)
-                Logger.Warn($"Could not register area-select hotkey '{_config.AreaSelectShortcut}' — may already be in use");
-        }
-
-        if (!string.IsNullOrWhiteSpace(_config.QuickSaveAreaSelectShortcut))
-        {
-            _quickSaveAreaSelectHotkey = new GlobalHotkey(4, _config.QuickSaveAreaSelectShortcut, () => _areaSelectFeature.StartQuickSave());
-            if (!_quickSaveAreaSelectHotkey.IsRegistered)
-                Logger.Warn($"Could not register quick-save area-select hotkey '{_config.QuickSaveAreaSelectShortcut}' — may already be in use");
-        }
+    private void DisposeHotkeys()
+    {
+        foreach (var hotkey in _hotkeys) hotkey.Dispose();
+        _hotkeys.Clear();
     }
 
     private void RefreshMenuShortcutLabels()
@@ -293,9 +297,14 @@ public sealed class TrayApplicationContext : ApplicationContext
         _quickSaveAreaSelectItem.ShortcutKeyDisplayString = _quickSaveAreaSelectHotkey?.IsRegistered == true ? _config.QuickSaveAreaSelectShortcut : "";
     }
 
-    private void OnScreenshotSaved(object? sender, string path)
+    private void OnCaptureSaved(object? sender, string path)
     {
         _trayIcon.ShowBalloonTip(3000, "Crop Stage", $"Saved: {path}", ToolTipIcon.Info);
+    }
+
+    private void OnCaptureFailed(object? sender, string message)
+    {
+        _trayIcon.ShowBalloonTip(5000, "Crop Stage", message, ToolTipIcon.Error);
     }
 
     private void OnStartWithWindowsChanged(object? sender, EventArgs e)
@@ -333,10 +342,7 @@ public sealed class TrayApplicationContext : ApplicationContext
                 _trayIcon.Visible = false;
                 _trayIcon.Dispose();
             }
-            _frameHotkey?.Dispose();
-            _screenshotHotkey?.Dispose();
-            _areaSelectHotkey?.Dispose();
-            _quickSaveAreaSelectHotkey?.Dispose();
+            DisposeHotkeys();
             _areaSelectFeature?.Dispose();
             _frameFeature?.Dispose();
             _trayIconImage?.Dispose();

@@ -38,6 +38,7 @@ public sealed class AppConfig
 
     public string FrameToggleShortcut => _settings.FrameToggleShortcut;
     public string ScreenshotShortcut => _settings.ScreenshotShortcut;
+    public string RecordShortcut => _settings.RecordShortcut;
     public string AreaSelectShortcut => _settings.AreaSelectShortcut;
     public string QuickSaveAreaSelectShortcut => _settings.QuickSaveAreaSelectShortcut;
     public string FrameBorderColor => _settings.FrameBorderColor;
@@ -134,6 +135,9 @@ public sealed class SettingsData
 
     [JsonPropertyName("screenshotShortcut")]
     public string ScreenshotShortcut { get; set; } = "";
+
+    [JsonPropertyName("recordShortcut")]
+    public string RecordShortcut { get; set; } = "";
 
     [JsonPropertyName("areaSelectShortcut")]
     public string AreaSelectShortcut { get; set; } = "";

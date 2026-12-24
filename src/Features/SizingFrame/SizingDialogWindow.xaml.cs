@@ -32,7 +32,13 @@ public partial class SizingDialogWindow : Window
     private DialogMode _mode = DialogMode.Regular;
     private ClipboardMode _clipboardMode = ClipboardMode.Path;
     private string _screenshotTip = "Screenshot";
+    private string _recordShortcut = "";
     private const string OffScreenTip = "Frame is partly off-screen";
+    private const string RecordGlyph = "\uE7C8";
+    private const string StopGlyph = "\uE004";
+
+    private bool _frameOnScreen = true;
+    private RecordingPhase _recordingPhase = RecordingPhase.Idle;
 
     private bool _dragging;
     private int _dragAnchorOffsetX;
@@ -43,6 +49,7 @@ public partial class SizingDialogWindow : Window
     public event EventHandler? CommitRequested;
     public event EventHandler? DimensionsChanged;
     public event EventHandler? ScreenshotRequested;
+    public event EventHandler? RecordRequested;
     public event EventHandler? BrowseRequested;
     public event EventHandler? ModeChanged;
     public event EventHandler? ClipboardModeChanged;
@@ -69,6 +76,8 @@ public partial class SizingDialogWindow : Window
 
         ScreenshotButton.Click += (_, _) => ScreenshotRequested?.Invoke(this, EventArgs.Empty);
         ScreenshotButtonRow0.Click += (_, _) => ScreenshotRequested?.Invoke(this, EventArgs.Empty);
+        RecordButton.Click += (_, _) => OnRecordClicked();
+        RecordButtonRow0.Click += (_, _) => OnRecordClicked();
         BrowseButton.Click += (_, _) => BrowseRequested?.Invoke(this, EventArgs.Empty);
         FolderToggleRow0.Click += (_, _) => OnFolderToggleClicked();
         FolderToggleRow2.Click += (_, _) => OnFolderToggleClicked();
@@ -79,6 +88,7 @@ public partial class SizingDialogWindow : Window
         ClipPathButton.Click += (_, _) =>
             SetClipboardModeAndNotify(_clipboardMode == ClipboardMode.Path ? ClipboardMode.None : ClipboardMode.Path);
         ApplyClipboardMode(_clipboardMode);
+        ApplyRecordingPhase();
 
         MouseLeftButtonDown += OnMouseLeftButtonDown;
         PreviewMouseMove += OnPreviewMouseMove;
@@ -90,6 +100,8 @@ public partial class SizingDialogWindow : Window
     {
         // Frameless window: drag from any non-input element (labels, background, border).
         // Double-click on the same areas cycles Regular ↔ FilenameOnly (no-op in DimensionsOnly).
+        // Both are off while recording: either would move the frame off the recorded region.
+        if (_recordingPhase != RecordingPhase.Idle) return;
         if (e.OriginalSource is TextBlock or Border or Grid or Window)
         {
             if (e.ClickCount == 2)
@@ -237,6 +249,7 @@ public partial class SizingDialogWindow : Window
         FolderToggleRow0.Visibility    = sizeRowVis;
         ToFilenameOnlyButton.Visibility = mode == DialogMode.Regular        ? Visibility.Visible : Visibility.Collapsed;
         ScreenshotButtonRow0.Visibility = mode == DialogMode.DimensionsOnly ? Visibility.Visible : Visibility.Collapsed;
+        RecordButtonRow0.Visibility     = ScreenshotButtonRow0.Visibility;
 
         FolderLabel.Visibility = folderRowVis;
         FolderBox.Visibility   = folderRowVis;
@@ -245,8 +258,10 @@ public partial class SizingDialogWindow : Window
         FilenameLabel.Visibility = filenameRowVis;
         FilenameBox.Visibility   = filenameRowVis;
         ScreenshotButton.Visibility = filenameRowVis;
+        RecordButton.Visibility     = filenameRowVis;
         FolderToggleRow2.Visibility = mode == DialogMode.FilenameOnly ? Visibility.Visible : Visibility.Collapsed;
         ToRegularButton.Visibility  = mode == DialogMode.FilenameOnly ? Visibility.Visible : Visibility.Collapsed;
+        ApplyCpuUsageVisibility();
 
         var folderPressed = mode != DialogMode.DimensionsOnly;
         FolderToggleRow0.IsChecked = folderPressed;
@@ -265,13 +280,88 @@ public partial class SizingDialogWindow : Window
         }
     }
 
-    public void SetScreenshotEnabled(bool enabled)
+    public void SetRecordShortcut(string shortcut)
     {
-        ScreenshotButton.IsEnabled = enabled;
-        ScreenshotButtonRow0.IsEnabled = enabled;
-        var tip = enabled ? _screenshotTip : OffScreenTip;
+        _recordShortcut = shortcut;
+        ApplyRecordingPhase();
+    }
+
+    /// <summary>Capture needs every pixel of the frame interior on a monitor.</summary>
+    public void SetFrameOnScreen(bool onScreen)
+    {
+        _frameOnScreen = onScreen;
+        ScreenshotButton.IsEnabled = onScreen;
+        ScreenshotButtonRow0.IsEnabled = onScreen;
+        var tip = onScreen ? _screenshotTip : OffScreenTip;
         ScreenshotButton.ToolTip = tip;
         ScreenshotButtonRow0.ToolTip = tip;
+        ApplyRecordingPhase();
+    }
+
+    public void SetRecordingPhase(RecordingPhase phase)
+    {
+        _recordingPhase = phase;
+        ApplyRecordingPhase();
+    }
+
+    private void OnRecordClicked()
+    {
+        // A ToggleButton flips IsChecked on click; what it shows comes from the phase alone.
+        ApplyRecordingPhase();
+        RecordRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void ApplyRecordingPhase()
+    {
+        string WithShortcut(string label) =>
+            string.IsNullOrWhiteSpace(_recordShortcut) ? label : $"{label} ({_recordShortcut})";
+
+        var (glyph, tip) = _recordingPhase switch
+        {
+            RecordingPhase.Starting  => (RecordGlyph, "Starting recording…"),
+            RecordingPhase.Recording => (StopGlyph, WithShortcut("Stop recording")),
+            RecordingPhase.Finishing => (StopGlyph, "Saving recording…"),
+            _ when !_frameOnScreen   => (RecordGlyph, OffScreenTip),
+            _                        => (RecordGlyph, WithShortcut("Record")),
+        };
+        var enabled = _recordingPhase == RecordingPhase.Recording
+            || (_recordingPhase == RecordingPhase.Idle && _frameOnScreen);
+        var isChecked = _recordingPhase is RecordingPhase.Recording or RecordingPhase.Finishing;
+        foreach (var button in new[] { RecordButton, RecordButtonRow0 })
+        {
+            button.Content = glyph;
+            button.ToolTip = tip;
+            button.IsEnabled = enabled;
+            button.IsChecked = isChecked;
+        }
+
+        // While recording, nothing may move or resize the frame or change where the file goes.
+        var editable = _recordingPhase == RecordingPhase.Idle;
+        foreach (var control in new UIElement[]
+                 {
+                     WidthBox, HeightBox, FolderBox, FilenameBox, BrowseButton,
+                     FolderToggleRow0, FolderToggleRow2, ToFilenameOnlyButton, ToRegularButton,
+                 })
+            control.IsEnabled = editable;
+        ApplyCpuUsageVisibility();
+    }
+
+    /// <summary>Shows Crop Stage's CPU load in percent during a recording; null while the first sample is pending.</summary>
+    public void SetCpuUsage(double? percent)
+    {
+        var text = percent is { } p ? $"CPU {p:0}%" : "CPU –";
+        CpuUsageText.Text = text;
+        CpuUsageTextRow0.Text = text;
+    }
+
+    // The readout sits at the end of whichever row holds the visible Record button. Showing it
+    // widens the dialog to the right only, so the left corner that GetInteriorOriginPx anchors the
+    // frame to (SizingFrameFeature.cs) stays put.
+    private void ApplyCpuUsageVisibility()
+    {
+        var shown = _recordingPhase is RecordingPhase.Recording or RecordingPhase.Finishing;
+        CpuUsageText.Visibility = shown ? RecordButton.Visibility : Visibility.Collapsed;
+        CpuUsageTextRow0.Visibility = shown ? RecordButtonRow0.Visibility : Visibility.Collapsed;
     }
 
     public int WidthValue => int.TryParse(WidthBox.Text, out var v) ? v : 0;

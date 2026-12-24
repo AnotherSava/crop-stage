@@ -5,6 +5,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 
 namespace CropStage.Features.SizingFrame;
 
@@ -34,7 +35,9 @@ public sealed class SizingFrameBorder : IDisposable
 
     private readonly int _thicknessPx;
     private readonly int _hitPadPx;
+    private readonly Color _color;
     private readonly SolidColorBrush _brush;
+    private DispatcherTimer? _recordingBlink;
     private Window? _window;
     private Border? _hitBorder;
     private Border? _border;
@@ -55,11 +58,33 @@ public sealed class SizingFrameBorder : IDisposable
     {
         _thicknessPx = thicknessPixels;
         _hitPadPx = Math.Max(0, (int)Math.Ceiling((8.0 - thicknessPixels) / 2.0));
-        var color = Colors.Red;
+        _color = Colors.Red;
         if (AppConfig.TryParseHexColor(colorHex, out var rgb))
-            color = Color.FromRgb(rgb.R, rgb.G, rgb.B);
-        // Not frozen — needs to be animatable for Flash().
-        _brush = new SolidColorBrush(color);
+            _color = Color.FromRgb(rgb.R, rgb.G, rgb.B);
+        // Not frozen: Flash() animates its color and SetRecording() changes it.
+        _brush = new SolidColorBrush(_color);
+    }
+
+    /// <summary>
+    /// Blinks the border between its colour and white while a recording runs. The border sits
+    /// outside the recorded interior, so the blink never reaches the video. Discrete 2 Hz toggles:
+    /// an animation would repaint this frame-sized transparent window on every display frame.
+    /// </summary>
+    public void SetRecording(bool recording)
+    {
+        if (recording)
+        {
+            if (_recordingBlink != null) return;
+            _recordingBlink = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+            _recordingBlink.Tick += (_, _) => _brush.Color = _brush.Color == _color ? Colors.White : _color;
+            _recordingBlink.Start();
+        }
+        else
+        {
+            _recordingBlink?.Stop();
+            _recordingBlink = null;
+            _brush.Color = _color;
+        }
     }
 
     /// <summary>
@@ -93,7 +118,11 @@ public sealed class SizingFrameBorder : IDisposable
 
     public void Hide() => _window?.Hide();
 
-    public void Close() => _window?.Close();
+    public void Close()
+    {
+        SetRecording(false);
+        _window?.Close();
+    }
 
     public void SetResizable(bool resizable)
     {
