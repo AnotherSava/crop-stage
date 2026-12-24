@@ -5,9 +5,12 @@ type: project
 ---
 This project (formerly `screen-tools`) is a .NET 10 WinForms tray + WPF overlay app that replaces the old Python + AutoHotkey `tools/overlay_grid/` in the toolbox repo. Stack and structure mirror the achievement-overlay repo.
 
-**Shipped**: sizing frame + screenshot feature (Ctrl+Shift+0). Frameless dialog with Size/Folder/Filename fields + compact toggle + big Screenshot button. Dialog sits flush below the frame; dimension changes pivot at the bottom-left corner. Frame is rendered as 4 thin opaque topmost border windows (not a single per-pixel-transparent window — that was a perf trap; see dotnet-tray-app learnings). Screenshot captures without hiding (UI is outside the capture rect) and flashes the frame red→white→red via `ColorAnimation` for feedback. ESC to dismiss is wired via Win32 `RegisterHotKey` (not WPF `PreviewKeyDown` — that's intercepted by Grammarly; see learnings).
+**Shipped**:
+- Sizing frame + screenshot (Ctrl+Shift+0, PrintScreen). Frameless dialog with Size/Folder/Filename fields, a compact toggle and a big Screenshot button. The dialog sits flush below the frame, and dimension changes pivot at the bottom-left corner. The frame is a single transparent topmost window ([[project_sizing_frame_dpi]] says why). A screenshot captures without hiding anything, since the UI is outside the capture rect, and flashes the frame red→white→red via `ColorAnimation`. ESC to dismiss is wired via Win32 `RegisterHotKey`, not WPF `PreviewKeyDown`, which Grammarly intercepts (see learnings).
+- Area select (Ctrl+Shift+9): click-drag a rectangle and the frame appears there. Quick-save area select (Ctrl+Shift+8) saves the area straight to the quick-save folder.
+- Region recording (Ctrl+PrintScreen, or the Record button): the frame interior to an H.264 MP4, software-encoded, with a CPU readout in the dialog while recording.
 
-**Planned (next)**: coordinate grid overlay (Ctrl+Shift+9 cycles hidden→dark→light). Spec at `docs/plans/grid-overlay-spec.md`.
+**Planned**: a coordinate grid overlay (per-monitor labeled grid); no spec has been written yet.
 
 **Why:** The old Python+AHK version couldn't support features like drag-to-resize corner handles on the frame. .NET gives a proper path for richer UI.
 
